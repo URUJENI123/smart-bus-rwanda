@@ -1,66 +1,91 @@
-const authService = require('../services/authService');
+const adminService = require('../services/adminService');
 
-class AuthController {
-  // Public registration — only creates 'user' role
-  async register(req, res) {
+class AdminController {
+  async getDashboard(req, res) {
     try {
-      const { name, email, password, phone } = req.body;
-      const result = await authService.register({ name, email, password, role: 'user', phone });
-      res.status(201).json({ success: true, message: 'Account created', data: result });
+      const stats = await adminService.getDashboardStats();
+      res.json({ success: true, data: stats });
+    } catch (err) {
+      res.status(500).json({ success: false, message: err.message });
+    }
+  }
+
+  async getAllUsers(req, res) {
+    try {
+      const { role, is_active, page, limit } = req.query;
+
+      // Accept both boolean-like strings and numbers
+      const isActiveParsed = is_active === undefined ? undefined : (is_active === 'true' || is_active === true || is_active === 1);
+
+      const result = await adminService.getAllUsers({
+        role,
+        is_active: isActiveParsed,
+        page: page ? Number(page) : undefined,
+        limit: limit ? Number(limit) : undefined,
+      });
+
+      res.json({ success: true, data: result });
     } catch (err) {
       res.status(400).json({ success: false, message: err.message });
     }
   }
 
-  // Admin-only: create driver or admin accounts
-  async adminCreateUser(req, res) {
+  async updateUser(req, res) {
     try {
-      const { name, email, password, role, phone } = req.body;
-      if (!['driver', 'admin', 'user'].includes(role)) {
-        return res.status(400).json({ success: false, message: 'Invalid role' });
-      }
-      const result = await authService.register({ name, email, password, role, phone });
-      // Don't return token for admin-created accounts
-      res.status(201).json({ success: true, message: `${role} account created`, data: result.user });
+      const { id } = req.params;
+      const updates = {
+        name: req.body.name,
+        phone: req.body.phone,
+        role: req.body.role,
+        // allow explicit is_active updates
+        is_active: req.body.is_active,
+        password: req.body.password,
+      };
+
+      const result = await adminService.updateUser(id, updates);
+      res.json({ success: true, message: 'User updated', data: result });
     } catch (err) {
       res.status(400).json({ success: false, message: err.message });
     }
   }
 
-  async login(req, res) {
+  async deactivateUser(req, res) {
     try {
-      const { email, password } = req.body;
-      const result = await authService.login({ email, password });
-      res.json({ success: true, message: 'Login successful', data: result });
-    } catch (err) {
-      res.status(401).json({ success: false, message: err.message });
-    }
-  }
-
-  async getProfile(req, res) {
-    try {
-      const profile = await authService.getProfile(req.user.id);
-      res.json({ success: true, data: profile });
-    } catch (err) {
-      res.status(404).json({ success: false, message: err.message });
-    }
-  }
-
-  async changePassword(req, res) {
-    try {
-      const { currentPassword, newPassword } = req.body;
-      if (!currentPassword || !newPassword) {
-        return res.status(400).json({ success: false, message: 'currentPassword and newPassword are required' });
-      }
-      if (newPassword.length < 6) {
-        return res.status(400).json({ success: false, message: 'New password must be at least 6 characters' });
-      }
-      await authService.changePassword(req.user.id, { currentPassword, newPassword });
-      res.json({ success: true, message: 'Password changed successfully' });
+      const { id } = req.params;
+      const result = await adminService.deactivateUser(id);
+      res.json({ success: true, message: 'User deactivated', data: result });
     } catch (err) {
       res.status(400).json({ success: false, message: err.message });
+    }
+  }
+
+  async getAllTrips(req, res) {
+    try {
+      const { status, bus_id, driver_id, page, limit } = req.query;
+
+      const result = await adminService.getAllTrips({
+        status,
+        bus_id,
+        driver_id,
+        page: page ? Number(page) : undefined,
+        limit: limit ? Number(limit) : undefined,
+      });
+
+      res.json({ success: true, data: result });
+    } catch (err) {
+      res.status(400).json({ success: false, message: err.message });
+    }
+  }
+
+  async getLiveSnapshot(req, res) {
+    try {
+      const snapshot = await adminService.getLiveBusSnapshot();
+      res.json({ success: true, data: snapshot });
+    } catch (err) {
+      res.status(500).json({ success: false, message: err.message });
     }
   }
 }
 
-module.exports = new AuthController();
+module.exports = new AdminController();
+
