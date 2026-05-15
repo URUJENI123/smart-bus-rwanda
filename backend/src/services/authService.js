@@ -1,25 +1,18 @@
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-const { query } = require('../config/database');
+const authRepository = require('../repositories/auth.repository');
 
 class AuthService {
   // ─── Register New User ───────────────────────────────────────────────────
   async register({ name, email, password, role = 'user', phone }) {
-    const existing = await query('SELECT id FROM users WHERE email = $1', [email]);
-    if (existing.rows.length > 0) {
+    const existing = await authRepository.findUserByEmail(email);
+    if (existing) {
       throw new Error('Email already registered');
     }
 
     const hashedPassword = await bcrypt.hash(password, 12);
 
-    const result = await query(
-      `INSERT INTO users (name, email, password, role, phone)
-       VALUES ($1, $2, $3, $4, $5)
-       RETURNING id, name, email, role, phone, created_at`,
-      [name, email, hashedPassword, role, phone]
-    );
-
-    const user = result.rows[0];
+    const user = await authRepository.createUser({ name, email, password: hashedPassword, role, phone });
     const token = this.generateToken(user);
 
     return { user, token };
@@ -27,16 +20,11 @@ class AuthService {
 
   // ─── Login ───────────────────────────────────────────────────────────────
   async login({ email, password }) {
-    const result = await query(
-      'SELECT id, name, email, password, role, phone, is_active FROM users WHERE email = $1',
-      [email]
-    );
+    const user = await authRepository.findUserWithPasswordByEmail(email);
 
-    if (result.rows.length === 0) {
+    if (!user) {
       throw new Error('Invalid email or password');
     }
-
-    const user = result.rows[0];
 
     if (!user.is_active) {
       throw new Error('Account has been deactivated');
@@ -64,17 +52,9 @@ class AuthService {
 
   // ─── Get Profile ──────────────────────────────────────────────────────────
   async getProfile(userId) {
-    const result = await query(
-      `SELECT u.id, u.name, u.email, u.role, u.phone, u.is_active, u.created_at,
-              b.id as bus_id, b.plate_number, b.status as bus_status
-       FROM users u
-       LEFT JOIN buses b ON b.driver_id = u.id
-       WHERE u.id = $1`,
-      [userId]
-    );
-
-    if (result.rows.length === 0) throw new Error('User not found');
-    return result.rows[0];
+    const user = await authRepository.findUserById(userId);
+    if (!user) throw new Error('User not found');
+    return user;
   }
 }
 
