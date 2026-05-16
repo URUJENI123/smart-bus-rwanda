@@ -19,7 +19,12 @@ const registerValidator = [
   body('email').trim().notEmpty().withMessage('Email is required').isEmail().withMessage('Invalid email format').normalizeEmail(),
   body('password').notEmpty().withMessage('Password is required').isLength({ min: 6 }).withMessage('Password must be at least 6 characters'),
   body('role').optional().isIn(['user', 'driver', 'admin']).withMessage('Invalid role'),
-  body('phone').optional().trim().isMobilePhone().withMessage('Invalid phone number'),
+  body('phone')
+    .optional()
+    .trim()
+    // Accept Rwanda mobile numbers in international format, e.g. +250788000001
+    // isMobilePhone() can reject valid local patterns depending on locale.
+    .matches(/^\+250\d{9}$/).withMessage('Invalid phone number. Use format +250XXXXXXXXX'),
   validate
 ];
 
