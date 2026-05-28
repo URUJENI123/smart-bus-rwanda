@@ -1,0 +1,204 @@
+// ============================================================
+//  Smart Bus Rwanda — ERD
+//  Paste this file at https://dbdiagram.io
+//  Docs: https://dbml.dbdiagram.io/docs
+// ============================================================
+
+
+// ------------------------------------------------------------
+// ENUMS
+// ------------------------------------------------------------
+
+Enum user_role {
+  user    [note: 'Passenger / rider']
+  driver  [note: 'Bus driver']
+  admin   [note: 'Back-office administrator']
+}
+
+Enum bus_status {
+  idle     [note: 'Parked or waiting']
+  on_trip  [note: 'Actively running a trip']
+  offline  [note: 'Out of service']
+}
+
+Enum trip_status {
+  active     [note: 'Trip is in progress']
+  completed  [note: 'Trip finished normally']
+  cancelled  [note: 'Trip was aborted']
+}
+
+
+// ------------------------------------------------------------
+// TABLES
+// ------------------------------------------------------------
+
+Table users {
+  id         uuid        [pk, default: `uuid_generate_v4()`, note: 'Primary key']
+  name       varchar(100) [not null]
+  email      varchar(150) [not null, unique]
+  password   varchar(255) [not null, note: 'bcryptjs hash (cost 12)']
+  role       user_role    [not null, default: 'user']
+  phone      varchar(20)
+  is_active  boolean      [not null, default: true, note: 'Soft-delete flag']
+  created_at timestamp    [not null, default: `now()`]
+  updated_at timestamp    [not null, default: `now()`]
+
+  Indexes {
+    email      [unique, name: 'uq_users_email']
+    role       [name: 'idx_users_role']
+    is_active  [name: 'idx_users_is_active']
+  }
+
+  Note: 'Central identity table. Covers passengers, drivers, and admins.'
+}
+
+
+Table routes {
+  id          uuid           [pk, default: `uuid_generate_v4()`]
+  name        varchar(100)   [not null, unique, note: 'e.g. "Kigali City - Remera"']
+  description text
+  origin      varchar(150)   [not null]
+  destination varchar(150)   [not null]
+  stops       json           [not null, default: `'[]'`, note: 'Ordered array of intermediate stop names']
+  fare        decimal(10,2)  [not null, default: 0, note: 'Standard fare in Rwandan Francs (RWF)']
+  is_active   boolean        [not null, default: true]
+  created_at  timestamp      [not null, default: `now()`]
+  updated_at  timestamp      [not null, default: `now()`]
+
+  Indexes {
+    name  [unique, name: 'uq_routes_name']
+  }
+
+  Note: 'Bus corridors operated by Smart Bus Rwanda.'
+}
+
+
+Table buses {
+  id           uuid        [pk, default: `uuid_generate_v4()`]
+  plate_number varchar(20) [not null, unique]
+  name         varchar(100)
+  capacity     int         [not null, default: 30]
+  driver_id    uuid        [ref: > users.id, note: 'SET NULL on driver deletion']
+  route_id     uuid        [ref: > routes.id, note: 'SET NULL on route deletion']
+  is_active    boolean     [not null, default: true, note: 'Soft-delete flag']
+  status       bus_status  [not null, default: 'idle']
+  created_at   timestamp   [not null, default: `now()`]
+  updated_at   timestamp   [not null, default: `now()`]
+
+  Indexes {
+    plate_number  [unique, name: 'uq_buses_plate_number']
+    driver_id     [name: 'idx_buses_driver_id']
+    route_id      [name: 'idx_buses_route_id']
+    status        [name: 'idx_buses_status']
+  }
+
+  Note: 'Physical buses in the fleet.'
+}
+
+
+Table bus_locations {
+  id        uuid           [pk, default: `uuid_generate_v4()`]
+  bus_id    uuid           [not null, ref: > buses.id, note: 'CASCADE on bus deletion']
+  driver_id uuid           [not null, ref: > users.id, note: 'CASCADE on driver deletion']
+  latitude  decimal(10,8)  [not null, note: 'WGS-84, range -90 to 90']
+  longitude decimal(11,8)  [not null, note: 'WGS-84, range -180 to 180']
+  speed     decimal(5,2)   [not null, default: 0, note: 'km/h']
+  heading   decimal(5,2)   [not null, default: 0, note: 'Compass bearing 0-360°']
+  accuracy  decimal(5,2)   [note: 'GPS accuracy radius in metres. NULL if not reported.']
+  timestamp timestamp      [not null, default: `now()`]
+
+  Indexes {
+    bus_id               [name: 'idx_bus_locations_bus_id']
+    timestamp            [name: 'idx_bus_locations_timestamp']
+    (bus_id, timestamp)  [name: 'idx_bus_locations_bus_id_timestamp']
+  }
+
+  Note: 'Append-only GPS ping log. Emitted by drivers every ~5 seconds via WebSocket.'
+}
+
+
+Table trips {
+  id         uuid        [pk, default: `uuid_generate_v4()`]
+  bus_id     uuid        [not null, ref: > buses.id, note: 'CASCADE on bus deletion']
+  driver_id  uuid        [not null, ref: > users.id, note: 'CASCADE on driver deletion']
+  route_id   uuid        [ref: > routes.id, note: 'SET NULL on route deletion']
+  status     trip_status [not null, default: 'active']
+  started_at timestamp   [not null, default: `now()`]
+  ended_at   timestamp   [note: 'NULL while trip is active']
+  created_at timestamp   [not null, default: `now()`]
+
+  Indexes {
+    bus_id      [name: 'idx_trips_bus_id']
+    driver_id   [name: 'idx_trips_driver_id']
+    status      [name: 'idx_trips_status']
+    created_at  [name: 'idx_trips_created_at']
+  }
+
+  Note: 'One row per bus journey. Created on trip:start, closed on trip:end or trip:cancel.'
+}
+
+
+// ------------------------------------------------------------
+// REFERENCES  (explicit, for clarity)
+// ------------------------------------------------------------
+
+// buses → users  (many drivers can exist, each bus has 0..1 driver)
+Ref bus_driver:    buses.driver_id    > users.id
+
+// buses → routes  (many buses can run the same route)
+Ref bus_route:     buses.route_id     > routes.id
+
+// bus_locations → buses  (one bus has many location pings)
+Ref location_bus:  bus_locations.bus_id    > buses.id
+
+// bus_locations → users  (one driver has many location pings)
+Ref location_driver: bus_locations.driver_id > users.id
+
+// trips → buses  (one bus has many trips over time)
+Ref trip_bus:      trips.bus_id       > buses.id
+
+// trips → users  (one driver has many trips over time)
+Ref trip_driver:   trips.driver_id    > users.id
+
+// trips → routes  (one route has many trips, nullable)
+Ref trip_route:    trips.route_id     > routes.id
+
+
+// ------------------------------------------------------------
+// SEED RECORDS
+// ------------------------------------------------------------
+
+Records users (id, name, email, role, phone, is_active) {
+  1, 'Admin',          'admin@smartbus.rw',   'admin',  '+250788000001', true
+  2, 'Jean Bosco',     'bosco@smartbus.rw',   'driver', '+250788000002', true
+  3, 'Alice Uwase',    'alice@smartbus.rw',   'driver', '+250788000003', true
+  4, 'Sarah Mukamana', 'sarah@example.com',   'user',   '+250788000004', true
+  5, 'Eric Habimana',  'eric@example.com',    'user',   '+250788000005', true
+}
+
+Records routes (id, name, origin, destination, fare) {
+  1, 'Kigali City - Remera',   'Kigali City Center', 'Remera',           300
+  2, 'Kigali - Nyabugogo',     'Kigali City Center', 'Nyabugogo',        250
+  3, 'Kigali - Kanombe',       'Kigali City Center', 'Kanombe Airport',  500
+  4, 'Kigali - Kimironko',     'Kigali City Center', 'Kimironko Market', 300
+  5, 'Kigali - Kicukiro',      'Kigali City Center', 'Kicukiro',         200
+}
+
+Records buses (id, plate_number, name, capacity, driver_id, route_id, status) {
+  1, 'RAB 001 A', 'Bus Alpha',   30, 2, 1, 'on_trip'
+  2, 'RAB 002 B', 'Bus Beta',    30, 3, 2, 'idle'
+  3, 'RAB 003 C', 'Bus Gamma',   45, null, null, 'offline'
+}
+
+Records bus_locations (id, bus_id, driver_id, latitude, longitude, speed, heading) {
+  1, 1, 2, -1.9441, 30.0619, 42.5, 90.0
+  2, 1, 2, -1.9450, 30.0635, 38.0, 92.0
+  3, 2, 3, -1.9500, 30.0580,  0.0,  0.0
+}
+
+Records trips (id, bus_id, driver_id, route_id, status, started_at, ended_at) {
+  1, 1, 2, 1, 'active',    '2026-05-22 07:00:00', null
+  2, 2, 3, 2, 'completed', '2026-05-22 06:00:00', '2026-05-22 06:45:00'
+  3, 1, 2, 1, 'completed', '2026-05-21 07:00:00', '2026-05-21 07:50:00'
+  4, 2, 3, 3, 'cancelled', '2026-05-21 14:00:00', '2026-05-21 14:10:00'
+}
